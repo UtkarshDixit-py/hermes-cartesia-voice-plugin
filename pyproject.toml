@@ -1,0 +1,15 @@
+[project]
+name = "hermes-cartesia-voice-plugin"
+version = "1.0.0"
+description = "Cartesia Sonic TTS and Ink STT speech providers for Hermes Agent."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.27.0,<1.0",
+  "websockets>=13.0,<16.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
