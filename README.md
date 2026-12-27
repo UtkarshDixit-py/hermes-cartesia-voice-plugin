@@ -35,6 +35,6 @@ stt:
 
 ## Disclosure
 
-- **Network calls:** Sends text to `https://api.cartesia.ai/tts/bytes`, audio files to `https://api.cartesia.ai/stt`, live microphone PCM frames to `wss://api.cartesia.ai/stt/websocket`, and voice-list queries (only when running `hermes cartesia voices`) to `https://api.cartesia.ai/voices`.
+- **Network calls & billing:** Sends text to `https://api.cartesia.ai/tts/bytes`, audio files to `https://api.cartesia.ai/stt`, live microphone PCM frames to `wss://api.cartesia.ai/stt/websocket`, and voice-list queries (only when running `hermes cartesia voices`) to `https://api.cartesia.ai/voices`. Cartesia API usage requires a Cartesia account (free tier / paid plans per Cartesia pricing).
 - **Credentials:** Reads `CARTESIA_API_KEY` exclusively through Hermes profile secrets (`services.secrets.get("CARTESIA_API_KEY")`). Never reads `os.environ` or credential files directly.
-- **System access:** No subprocesses, no background daemons, no telemetry, no self-updating code, and no writes outside the requested TTS `output_path`.
+- **System access:** No subprocesses, no persistent background daemons (live STT uses a per-session reader thread joined on `finalize()`), no telemetry, no self-updating code, and no writes outside the requested TTS `output_path`.
