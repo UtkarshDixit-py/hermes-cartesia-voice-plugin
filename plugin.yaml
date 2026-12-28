@@ -1,5 +1,5 @@
 name: cartesia-voice
-version: 1.0.0
+version: 1.0.1
 description: "Cartesia Sonic text-to-speech (with 24 kHz raw PCM streaming) and Cartesia Ink speech-to-text (batch and 16 kHz live WebSocket streaming) providers for Hermes Agent."
 author: Utkarsh Dixit
 license: MIT

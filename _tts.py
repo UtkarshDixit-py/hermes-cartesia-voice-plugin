@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import errno
+import os
+import secrets
+import tempfile
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -69,6 +73,37 @@ def _output_format_spec(fmt: str) -> tuple[dict[str, Any], str]:
         },
         ".mp3",
     )
+
+
+def _commit_staged_file(
+    staged_path: Path,
+    requested_path: Path,
+    desired_path: Path,
+    ext: str,
+) -> Path:
+    """Atomically publish *staged_path* without clobbering an unchecked alternate-suffix file."""
+    if desired_path == requested_path:
+        os.replace(staged_path, desired_path)
+        return desired_path
+
+    candidates: list[Path] = [desired_path]
+    for _ in range(16):
+        candidates.append(desired_path.with_name(f"{desired_path.stem}-{secrets.token_hex(4)}{ext}"))
+
+    for candidate in candidates:
+        try:
+            os.link(staged_path, candidate)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            if exc.errno in (errno.EPERM, errno.EXDEV, errno.EOPNOTSUPP, errno.ENOTSUP):
+                # Filesystem does not support hard links: keep the private staged file under a fresh name.
+                return staged_path
+            raise
+        staged_path.unlink(missing_ok=True)
+        return candidate
+
+    return staged_path
 
 
 def _ensure_extension(output_path: str, ext: str) -> str:
@@ -237,7 +272,8 @@ class CartesiaTTSProvider(TTSProvider):
 
         resolved_fmt = resolve_output_format(format)
         fmt_spec, ext = _output_format_spec(resolved_fmt)
-        target_path = Path(_ensure_extension(output_path, ext))
+        requested_path = Path(output_path)
+        desired_path = Path(_ensure_extension(output_path, ext))
         payload = self._build_payload(
             text,
             voice=voice,
@@ -249,27 +285,36 @@ class CartesiaTTSProvider(TTSProvider):
         headers = {**_auth_headers(api_key), "Content-Type": "application/json"}
         client = self._get_client()
 
+        staged_path: Path | None = None
+        committed = False
         wrote_any = False
         try:
             with client.stream("POST", TTS_BYTES_URL, headers=headers, json=payload) as resp:
                 if resp.status_code != 200:
                     raise RuntimeError(f"Cartesia TTS failed: {_error_detail(resp)}")
-                with target_path.open("wb") as fh:
+                fd, raw_tmp = tempfile.mkstemp(
+                    prefix=f".{desired_path.stem}-",
+                    suffix=ext,
+                    dir=str(desired_path.parent),
+                )
+                staged_path = Path(raw_tmp)
+                with os.fdopen(fd, "wb") as fh:
                     for chunk in resp.iter_bytes(chunk_size=8192):
                         if interrupted():
                             raise RuntimeError("Cartesia TTS interrupted.")
                         if chunk:
                             fh.write(chunk)
                             wrote_any = True
-        except Exception:
-            if target_path.exists():
-                target_path.unlink(missing_ok=True)
-            raise
 
-        if not wrote_any:
-            target_path.unlink(missing_ok=True)
-            raise RuntimeError("Cartesia TTS returned an empty audio stream.")
-        return str(target_path)
+            if not wrote_any:
+                raise RuntimeError("Cartesia TTS returned an empty audio stream.")
+
+            final_path = _commit_staged_file(staged_path, requested_path, desired_path, ext)
+            committed = True
+            return str(final_path)
+        finally:
+            if not committed and staged_path is not None:
+                staged_path.unlink(missing_ok=True)
 
     def stream(
         self,

@@ -1,6 +1,6 @@
 [project]
 name = "hermes-cartesia-voice-plugin"
-version = "1.0.0"
+version = "1.0.1"
 description = "Cartesia Sonic TTS and Ink STT speech providers for Hermes Agent."
 readme = "README.md"
 license = { text = "MIT" }

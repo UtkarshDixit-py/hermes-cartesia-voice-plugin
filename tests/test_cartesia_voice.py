@@ -411,3 +411,82 @@ def test_stt_live_stream_server_error_returns_envelope(monkeypatch: pytest.Monke
         "provider": "cartesia",
         "error": "quota exceeded",
     }
+
+
+def test_tts_existing_alternate_suffix_survives_rejected_request(tmp_path: Path) -> None:
+    existing_mp3 = tmp_path / "reply.mp3"
+    sentinel = b"pre-existing-user-mp3-data"
+    existing_mp3.write_bytes(sentinel)
+
+    class _RejectClient:
+        is_closed = False
+
+        def stream(self, method: str, url: str, *, headers: dict[str, str], json: dict[str, Any]):
+            return _FakeStreamResponse(400, [], body=b"bad request")
+
+    tts = tts_mod.CartesiaTTSProvider(_FakeServices())
+    tts._client = _RejectClient()
+    with pytest.raises(RuntimeError, match="HTTP 400"):
+        tts.synthesize("Hello", str(tmp_path / "reply.ogg"), format="ogg")
+
+    assert existing_mp3.read_bytes() == sentinel
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["reply.mp3"]
+
+
+def test_tts_existing_alternate_suffix_survives_interrupted_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    existing_mp3 = tmp_path / "reply.mp3"
+    sentinel = b"pre-existing-user-mp3-data"
+    existing_mp3.write_bytes(sentinel)
+
+    calls = 0
+
+    def _interrupt_on_second_chunk() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls >= 2
+
+    class _MidStreamClient:
+        is_closed = False
+
+        def stream(self, method: str, url: str, *, headers: dict[str, str], json: dict[str, Any]):
+            return _FakeStreamResponse(200, [b"chunk1", b"chunk2"])
+
+    monkeypatch.setattr(tts_mod, "interrupted", _interrupt_on_second_chunk)
+    tts = tts_mod.CartesiaTTSProvider(_FakeServices())
+    tts._client = _MidStreamClient()
+    with pytest.raises(RuntimeError, match="interrupted"):
+        tts.synthesize("Hello", str(tmp_path / "reply.ogg"), format="ogg")
+
+    assert existing_mp3.read_bytes() == sentinel
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["reply.mp3"]
+
+
+def test_tts_existing_alternate_suffix_success_returns_fresh_path_without_clobbering(
+    tmp_path: Path,
+) -> None:
+    existing_mp3 = tmp_path / "reply.mp3"
+    sentinel = b"pre-existing-user-mp3-data"
+    existing_mp3.write_bytes(sentinel)
+
+    class _OkClient:
+        is_closed = False
+
+        def stream(self, method: str, url: str, *, headers: dict[str, str], json: dict[str, Any]):
+            return _FakeStreamResponse(200, [b"fresh-mp3-audio"])
+
+    tts = tts_mod.CartesiaTTSProvider(_FakeServices())
+    tts._client = _OkClient()
+    written = tts.synthesize("Hello", str(tmp_path / "reply.ogg"), format="ogg")
+    written_path = Path(written)
+
+    assert written_path != existing_mp3
+    assert written_path.suffix == ".mp3"
+    assert written_path.parent == tmp_path
+    assert written_path.read_bytes() == b"fresh-mp3-audio"
+    assert existing_mp3.read_bytes() == sentinel
+    # No hidden staging temp files left behind.
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == sorted(["reply.mp3", written_path.name])
+    assert not any(name.startswith(".") for name in names)
